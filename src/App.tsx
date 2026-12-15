@@ -21,77 +21,28 @@ import {
   Settings as SettingsIcon
 } from 'lucide-react';
 
-// Firebase Imports
-import { initializeApp } from 'firebase/app';
 import {
-  getAuth,
-  onAuthStateChanged,
-  type User,
-  GoogleAuthProvider,
-  signInWithPopup
-} from 'firebase/auth';
+  getSessionUser,
+  onAuthChange,
+  signInWithEmail,
+  signUpWithEmail,
+  signOut
+} from './lib/auth.js';
 import {
-  getFirestore,
-  collection,
-  query,
-  orderBy,
-  onSnapshot,
-  deleteDoc,
-  doc,
-  Timestamp,
-  setDoc,
-  enableIndexedDbPersistence
-} from 'firebase/firestore';
-
-// --- Configuration & Types ---
-
-console.log("App.tsx module executing");
-
-const getFirebaseConfig = () => {
-  const config = {
-    apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "demo-key",
-    authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "demo-project.firebaseapp.com",
-    projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "demo-project",
-    storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "demo-project.appspot.com",
-    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "123456789",
-    appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:123456789:web:abcdef123456"
-  };
-  console.log("Firebase Config:", config);
-  return config;
-};
-
-const getAppId = () => {
-  return 'gyneo-default';
-};
-
-// Initialize Firebase only if config is valid to prevent crash during dev without env
-let app: any;
-let auth: any;
-let db: any;
-
-try {
-  const firebaseConfig = getFirebaseConfig();
-  app = initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  db = getFirestore(app);
-  enableIndexedDbPersistence(db).catch((err) => {
-    if (err.code == 'failed-precondition') {
-      console.log('Persistence failed: Multiple tabs open');
-    } else if (err.code == 'unimplemented') {
-      console.log('Persistence not supported');
-    }
-  });
-  console.log("Firebase initialized successfully");
-} catch (error) {
-  console.error("Firebase initialization failed:", error);
-  // Establish mock/empty objects to prevent immediate crash, though functionality will break
-  app = {} as any;
-  auth = {} as any;
-  db = {} as any;
-}
-const appId = getAppId();
+  fetchUserSettings,
+  saveUserSettings,
+  subscribeToUserSettings,
+  fetchDailyLogs,
+  saveDailyLog,
+  subscribeToDailyLogs
+} from './lib/database.js';
 
 // --- Types ---
+
+interface AuthUser {
+  id: string;
+  email?: string;
+}
 
 interface UserSettings {
   cycleLength: number; // Default 28
@@ -104,7 +55,7 @@ interface DailyLog {
   flow: 'Light' | 'Medium' | 'Heavy' | 'Spotting' | null;
   mood: string | null;
   symptoms: string[];
-  createdAt: Timestamp;
+  createdAt: string;
 }
 
 // --- Date Helpers ---
@@ -524,40 +475,110 @@ const SettingsForm = ({
 
 
 // --- Login Component ---
-const GoogleSignInButton = () => {
-  const handleGoogleSignIn = async () => {
-    const provider = new GoogleAuthProvider();
+const LoginScreen = () => {
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
+    setSubmitting(true);
+
     try {
-      await signInWithPopup(auth, provider);
-    } catch (error) {
-      console.error("Google Sign-In failed:", error);
+      if (isSignUp) {
+        const data = await signUpWithEmail(email.trim(), password);
+        if (!data?.session) {
+          setMessage('Account created! Check your email to confirm your address before signing in.');
+        }
+      } else {
+        await signInWithEmail(email.trim(), password);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+      setError(msg);
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
-    <button
-      onClick={handleGoogleSignIn}
-      className="flex items-center justify-center gap-3 bg-white text-slate-700 px-6 py-3 rounded-full shadow-md hover:shadow-lg transition-all text-lg font-medium"
-    >
-      <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google logo" className="w-6 h-6" />
-      Sign in with Google
-    </button>
-  );
-};
-
-const LoginScreen = () => {
-  return (
     <div className="min-h-screen bg-gradient-to-br from-pink-100 to-rose-200 flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl shadow-2xl p-8 md:p-12 text-center max-w-md w-full animate-fade-in">
-        <div className="flex items-center justify-center gap-3 text-rose-500 mb-6">
+      <div className="bg-white rounded-3xl shadow-2xl p-8 md:p-10 max-w-md w-full animate-fade-in">
+        <div className="flex items-center justify-center gap-3 text-rose-500 mb-4">
           <div className="bg-rose-100 p-3 rounded-xl">
             <Heart className="fill-rose-500" size={32} />
           </div>
           <h1 className="font-serif text-4xl font-bold tracking-tight">Gyneo</h1>
         </div>
-        <p className="text-slate-600 mb-8 text-lg">Your personal cycle tracker.</p>
-        <GoogleSignInButton />
-        <p className="text-xs text-slate-400 mt-6">By signing in, you agree to our terms and conditions.</p>
+        <p className="text-slate-600 mb-6 text-center text-base">
+          {isSignUp ? 'Create your account to track your cycle.' : 'Sign in to your personal cycle tracker.'}
+        </p>
+
+        {error && (
+          <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700">
+            {error}
+          </div>
+        )}
+
+        {message && (
+          <div className="mb-4 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700">
+            {message}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4 text-left">
+          <div>
+            <label className="block text-sm font-medium text-slate-600 mb-1">Email</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="w-full rounded-xl border border-pink-100 bg-pink-50/50 px-4 py-3 text-slate-800 focus:border-rose-300 focus:ring-2 focus:ring-rose-200 outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-600 mb-1">Password</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className="w-full rounded-xl border border-pink-100 bg-pink-50/50 px-4 py-3 text-slate-800 focus:border-rose-300 focus:ring-2 focus:ring-rose-200 outline-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full bg-rose-500 hover:bg-rose-600 disabled:opacity-60 text-white font-semibold py-3 rounded-xl shadow-md hover:shadow-lg transition-all"
+          >
+            {submitting ? 'Please wait...' : isSignUp ? 'Create Account' : 'Sign In'}
+          </button>
+        </form>
+
+        <div className="mt-6 text-center">
+          <button
+            type="button"
+            onClick={() => {
+              setIsSignUp((prev) => !prev);
+              setError(null);
+              setMessage(null);
+            }}
+            className="text-sm font-medium text-rose-500 hover:text-rose-600"
+          >
+            {isSignUp ? 'Already have an account? Sign In' : "Don't have an account? Sign Up"}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -566,7 +587,7 @@ const LoginScreen = () => {
 // --- Main App Component ---
 
 export default function Gyneo() {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [view, setView] = useState<'dashboard' | 'calendar' | 'log' | 'settings'>('dashboard');
   const [logs, setLogs] = useState<DailyLog[]>([]);
   const [settings, setSettings] = useState<UserSettings>({ cycleLength: 28, periodLength: 5 });
@@ -578,59 +599,71 @@ export default function Gyneo() {
   const [daysUntilNext, setDaysUntilNext] = useState(28);
   const [isPeriodToday, setIsPeriodToday] = useState(false);
 
-  // Auth
+  // Auth (Supabase Email & Password)
   useEffect(() => {
-    // Just listen for auth state
-    const unsubscribe = onAuthStateChanged(auth, (u) => {
-      setUser(u);
-      setLoading(false);
+    let active = true;
+
+    getSessionUser().then((u) => {
+      if (active) {
+        setUser(u ? { id: u.id, email: u.email } : null);
+        setLoading(false);
+      }
     });
-    return unsubscribe;
+
+    const unsubscribe = onAuthChange((u) => {
+      if (active) {
+        setUser(u ? { id: u.id, email: u.email } : null);
+        setLoading(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
-  // Data Fetching
+  // Data Fetching (Supabase)
   useEffect(() => {
     if (!user) return;
 
-    // Fetch Settings (Real-time)
-    let unsubscribeSettings: () => void = () => { }; // Initialize with a no-op function
-    try {
-      const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'settings', 'preferences');
-      unsubscribeSettings = onSnapshot(docRef, (snap) => {
-        if (snap.exists()) {
-          setSettings(snap.data() as UserSettings);
-        } else {
-          // Initialize defaults if missing
-          setDoc(docRef, { cycleLength: 28, periodLength: 5 });
-        }
-      });
-    } catch (e) {
-      console.log("Firestore settings fetch failed (mocking):", e);
-    }
+    let active = true;
 
-    // Fetch Logs
-    try {
-      const q = query(
-        collection(db, 'artifacts', appId, 'users', user.uid, 'logs'),
-        orderBy('date', 'desc')
-      );
-      const unsubscribe = onSnapshot(q, (snap) => {
-        const fetchedLogs = snap.docs.map(d => ({ id: d.id, ...d.data() } as DailyLog));
+    const loadData = async () => {
+      try {
+        const [userSettings, fetchedLogs] = await Promise.all([
+          fetchUserSettings(user.id),
+          fetchDailyLogs(user.id),
+        ]);
+        if (!active) return;
+        setSettings(userSettings);
         setLogs(fetchedLogs);
         calculateCycleStats(fetchedLogs);
-        setLoading(false);
-      }, (err) => {
-        console.error("Firestore error:", err);
-        setLoading(false);
-      });
-      return () => {
-        unsubscribe();
-        if (unsubscribeSettings) unsubscribeSettings();
-      };
-    } catch (e) {
-      console.error("Firestore setup failed:", e);
-      setLoading(false);
-    }
+      } catch (e) {
+        console.error("Supabase data load failed:", e);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    loadData();
+
+    const unsubscribeSettings = subscribeToUserSettings(user.id, (updatedSettings) => {
+      if (active) setSettings(updatedSettings);
+    });
+
+    const unsubscribeLogs = subscribeToDailyLogs(user.id, (updatedLogs) => {
+      if (active) {
+        setLogs(updatedLogs);
+        calculateCycleStats(updatedLogs);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribeSettings();
+      unsubscribeLogs();
+    };
   }, [user]);
 
   const calculateCycleStats = (currentLogs: DailyLog[]) => {
@@ -722,9 +755,9 @@ export default function Gyneo() {
 
   const handleSaveSettings = async (newSettings: UserSettings) => {
     if (!user) return;
+    setSettings(newSettings);
     try {
-      const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'settings', 'preferences');
-      await setDoc(docRef, newSettings);
+      await saveUserSettings(user.id, newSettings);
     } catch (e) {
       console.error("Failed to save settings:", e);
     }
@@ -733,34 +766,33 @@ export default function Gyneo() {
 
   const handleLogSave = async (data: Partial<DailyLog>) => {
     const dateStr = data.date!;
+    const existingLog = logs.find(l => l.date === dateStr);
+    const mergedData = {
+      date: dateStr,
+      flow: data.flow !== undefined ? data.flow : (existingLog?.flow ?? null),
+      mood: data.mood !== undefined ? data.mood : (existingLog?.mood ?? null),
+      symptoms: data.symptoms !== undefined ? data.symptoms : (existingLog?.symptoms ?? []),
+    };
 
     // Optimistic Update
     setLogs(prev => {
-      // We use dateStr as ID now, so strict uniqueness is enforced
       const exists = prev.find(l => l.date === dateStr);
-      if (exists) {
-        return prev.map(l => l.date === dateStr ? { ...l, ...data } : l);
+      if (!mergedData.flow && !mergedData.mood && mergedData.symptoms.length === 0) {
+        return prev.filter(l => l.date !== dateStr);
       }
-      return [{ id: dateStr, createdAt: Timestamp.now(), ...data } as DailyLog, ...prev];
+      if (exists) {
+        return prev.map(l => l.date === dateStr ? { ...l, ...mergedData } : l);
+      }
+      return [{ id: dateStr, createdAt: new Date().toISOString(), ...mergedData } as DailyLog, ...prev];
     });
 
     if (!user) return;
 
     try {
-      // Use date as the document ID to prevent race conditions with auto-IDs
-      const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'logs', dateStr);
-
-      // If clearing all data, delete the doc
-      if (!data.flow && !data.mood && (!data.symptoms || data.symptoms.length === 0)) {
-        await deleteDoc(docRef);
-      } else {
-        // Merge true allows us to create or update without knowing if it exists
-        await setDoc(docRef, { ...data }, { merge: true });
-        console.log("Document successfully written!");
-      }
+      await saveDailyLog(user.id, mergedData);
     } catch (e) {
       console.error("Save failed:", e);
-      alert("Failed to save to cloud. Check console.");
+      alert("Failed to save to database. Check console.");
     }
   };
 
@@ -828,7 +860,7 @@ export default function Gyneo() {
             </button>
           ))}
           <button
-            onClick={() => auth.signOut()}
+            onClick={() => signOut()}
             className="w-full flex items-center gap-4 px-4 py-3 rounded-2xl font-medium transition-all text-slate-400 hover:bg-pink-50 hover:text-pink-500"
           >
             <LogOut size={20} />
