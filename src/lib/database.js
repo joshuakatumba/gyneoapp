@@ -58,8 +58,11 @@ export async function fetchUserSettings(userId) {
  * @param {{ cycleLength: number, periodLength: number }} settings
  */
 export async function saveUserSettings(userId, settings) {
-  if (!isSupabaseConfigured || !supabase || !userId) {
-    return;
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+  }
+  if (!userId) {
+    throw new Error('User is not signed in.');
   }
 
   const { error } = await supabase.from('user_settings').upsert(
@@ -143,8 +146,11 @@ export async function fetchDailyLogs(userId) {
  * @param {{ date: string, flow?: string | null, mood?: string | null, symptoms?: string[] }} logData
  */
 export async function saveDailyLog(userId, logData) {
-  if (!isSupabaseConfigured || !supabase || !userId) {
-    return;
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+  }
+  if (!userId) {
+    throw new Error('User is not signed in.');
   }
 
   const date = logData.date;

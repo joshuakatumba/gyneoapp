@@ -758,8 +758,10 @@ export default function Gyneo() {
     setSettings(newSettings);
     try {
       await saveUserSettings(user.id, newSettings);
-    } catch (e) {
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
       console.error("Failed to save settings:", e);
+      alert(`Failed to save settings: ${msg}`);
     }
     setView('dashboard');
   };
@@ -790,9 +792,10 @@ export default function Gyneo() {
 
     try {
       await saveDailyLog(user.id, mergedData);
-    } catch (e) {
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
       console.error("Save failed:", e);
-      alert("Failed to save to database. Check console.");
+      alert(`Failed to save to database: ${msg}`);
     }
   };
 
